@@ -42,7 +42,46 @@ Route:
 
 This flow keeps the original title, lead, and article text from the email.
 
-OpenAI detects the original title and lead, assigns categories and tags, and generates image prompts and a separate short summary. The article text is taken directly from the email and is not rewritten.
+The title is taken directly from the email subject. Lead and article text are extracted from mandatory visible text markers, without AI recognition or rewriting. OpenAI only assigns categories and tags and generates location values, image prompts and a separate short summary from the extracted article.
+
+### Required original-mail format
+
+This format applies **only to `processOriginalMailToWordPress`**. The rewrite/news flow remains unchanged and does not require markers.
+
+Put the complete article title in the email subject. It is preserved, including any `AW:` or `WG:` prefix; title and lead are not subject to the previous AI output length limits.
+
+Use the following visible text in the email body. Markers may be on their own lines or directly next to the enclosed text:
+
+```text
+[LEAD]
+The original lead goes here.
+[/LEAD]
+
+[TEXT]
+The first article paragraph goes here.
+
+Another paragraph.
+
+[TITEL]
+A section heading
+[/TITEL]
+The paragraph directly following the heading.
+
+Another paragraph in this section.
+[/TEXT]
+```
+
+- Exactly one nonempty `[LEAD]...[/LEAD]` block must precede exactly one nonempty `[TEXT]...[/TEXT]` block.
+- Markers are case-insensitive and allow whitespace inside the brackets, including around the closing slash. For example, `[lead]Lead text[/lead]` and `[ LEAD ]Lead text[ / lead ]` are accepted. Zero or more nonempty `[TITEL]...[/TITEL]` section-heading blocks may occur inside `[TEXT]`. The previous `[ZWISCHENTITEL]...[/ZWISCHENTITEL]` spelling remains supported with identical formatting. `[TITEL]` only marks section headings; the article title still comes exclusively from the email subject.
+- In plain text, separate paragraphs with a blank line. In HTML emails, paragraph elements and line breaks are read before extracting markers; visual bold/italic formatting is not used to infer roles.
+- In article text, repeated blank lines and empty mail paragraphs (including whitespace-only or invisible-space paragraphs) collapse to a single paragraph gap. No gap remains no gap, and a single line break remains a single line break. No empty `<p>` elements are emitted. Lead normalization remains unchanged.
+- Article paragraphs become `<p>` elements. A section heading and its following paragraph become `<p><strong>Heading</strong><br>Paragraph</p>`, with no blank paragraph between them. A heading without a following paragraph (at the end or before another heading) becomes its own bold paragraph: `<p><strong>Heading</strong></p>`.
+- Only the marked lead and text are article content. Signatures and other content outside the blocks are ignored for article creation and AI enrichment. The separate `email_text` field still records the complete original email, including markers.
+- The lead is stored in both the configured ACF lead field and the WordPress excerpt. The title and lead are not duplicated in the article body. Article wording and order are preserved; only whitespace and HTML escaping are normalized. Source lines and standalone URLs inside `[TEXT]` are retained.
+- A nonempty `html_body` is authoritative when both body versions are supplied; `text_body` is used when HTML is absent. Invalid markers in the chosen body never trigger a fallback to another version or AI guessing.
+- Missing, empty, duplicated, incorrectly nested or incorrectly ordered blocks produce HTTP 400 at `parse_original_mail`, before OpenAI calls, image generation or WordPress writes. Existing unmarked original mails are no longer accepted. Error responses retain the existing `success`, `message`, `failed_step` and `correlation_id` fields for Power Automate.
+
+Power Automate can keep sending the existing `subject`, `html_body` and/or `text_body` fields. Send the complete body, not `bodyPreview`. No new request fields, WordPress fields or environment variables are required. Links are retained as visible text, not as original HTML markup; this format describes paragraphs and section headings, not rich layouts such as tables.
 
 At the moment, `additional_instructions` are used by the rewrite flow only.
 
@@ -116,6 +155,10 @@ The default field name already matches `zusammenfassung`; no new Power Automate 
 In WordPress, the field group containing `zusammenfassung` must apply to posts and have **Show in REST API** enabled. See [ACF REST API integration](https://www.advancedcustomfields.com/resources/wp-rest-api-integration/). Displaying the saved field on the website is handled by your WordPress template.
 
 After deploying, test each route with an email and inspect the draft's Zusammenfassung field: it should show 1–4 actual bullets of at most 100 characters each and the article should still contain the detailed text. Existing posts are not backfilled.
+
+## Image subject selection
+
+Both flows choose the most fitting subject for the featured image and Midjourney prompts based on the article's main focus, without preferring any subject type. Real estate, construction and location development provide the editorial context. Buildings, architecture, people, activities, interiors, materials, details or other relevant subjects may take centre stage, with freedom to choose the perspective and framing; a building does not have to be visible. The featured image generation instructions preserve this choice.
 
 ## Midjourney prompt
 
@@ -400,7 +443,7 @@ Azure URL:
 https://mail-to-wordpress.azurewebsites.net/api/process-original-mail-to-wordpress?code=YOUR_FUNCTION_KEY
 ```
 
-This flow keeps the original title, lead, and article text from the email. OpenAI detects the original title and lead, assigns categories and tags, and generates image prompts and a separate short summary.
+This flow takes the title from the subject and the lead and article text from the required markers described above. OpenAI assigns categories and tags and generates location values, image prompts and a separate short summary; it does not select or return the title or lead.
 
 ## Azure deploy
 
@@ -741,7 +784,7 @@ curl -X POST "https://mail-to-wordpress.azurewebsites.net/api/process-original-m
 
 ## Testing checklist
 
-Run `npm test` (or `npm.cmd test` in PowerShell if script execution is disabled) for automated summary validation and mocked OpenAI-to-WordPress integration tests. These tests do not call live APIs or create posts.
+Run `npm test` (or `npm.cmd test` in PowerShell if script execution is disabled) for original-mail marker validation, HTML/plain-text formatting and mocked endpoint-to-OpenAI-to-WordPress integration tests, including optional image generation and a rewrite request regression check. These tests do not call live APIs or create posts.
 
 ### Without TXT attachment
 

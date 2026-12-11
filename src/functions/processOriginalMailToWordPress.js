@@ -10,10 +10,9 @@ const {
 } = require('../config/environment');
 
 const {
-    normalizeEmailAddress,
-    normalizeWhitespace,
-    htmlToPlainText
+    normalizeEmailAddress
 } = require('../utils/textUtils');
+const { parseOriginalMail } = require('../utils/originalMailUtils');
 
 const {
     prepareOriginalMailWithOpenAi,
@@ -98,10 +97,10 @@ app.http('processOriginalMailToWordPress', {
             };
             }
 
-            const sourceText = await runLoggedStep(
-            'build_original_source_text',
+            const originalArticle = await runLoggedStep(
+            'parse_original_mail',
             logger,
-            () => buildOriginalSourceText(requestBody),
+            () => parseOriginalMail(requestBody),
             getSafeMailDetails(requestBody, senderEmailAddress)
             );
 
@@ -109,11 +108,10 @@ app.http('processOriginalMailToWordPress', {
             'openai_prepare_original_mail',
             logger,
             () => prepareOriginalMailWithOpenAi({
-                subject: String(requestBody.subject || ''),
                 from: senderEmailAddress,
-                sourceText
+                originalArticle
             }),
-            getSafeMailDetails(requestBody, senderEmailAddress, sourceText)
+            getSafeMailDetails(requestBody, senderEmailAddress, originalArticle.content_text)
             );
 
             if (enableFeaturedImageGeneration) {
@@ -178,7 +176,7 @@ app.http('processOriginalMailToWordPress', {
             }
 
             return {
-            status: 500,
+            status: error.statusCode === 400 ? 400 : 500,
             jsonBody: {
                 success: false,
                 message: error.message || 'Unbekannter Fehler.',
@@ -223,67 +221,4 @@ function isAllowedSender(senderEmailAddress) {
     }
 
     return mailAllowedSenders.includes(String(senderEmailAddress || '').toLowerCase());
-}
-
-function buildOriginalSourceText(requestBody) {
-    const textBody = normalizeLineEndings(String(requestBody.text_body || '')).trim();
-    const htmlBody = String(requestBody.html_body || '').trim();
-
-    if (textBody && !looksLikeHtml(textBody)) {
-        return textBody;
-    }
-
-    if (htmlBody) {
-        const plainTextFromHtml = htmlToPlainTextForOriginalMail(htmlBody);
-
-        if (plainTextFromHtml) {
-            return plainTextFromHtml;
-        }
-    }
-
-    if (textBody && looksLikeHtml(textBody)) {
-        const plainTextFromTextBodyHtml = htmlToPlainTextForOriginalMail(textBody);
-
-        if (plainTextFromTextBodyHtml) {
-            return plainTextFromTextBodyHtml;
-        }
-    }
-
-    throw new Error('Es konnte kein verwertbarer Text aus der E-Mail gelesen werden.');
-}
-
-function normalizeLineEndings(text) {
-    return String(text || '')
-        .replace(/\r\n/g, '\n')
-        .replace(/\r/g, '\n');
-}
-
-function looksLikeHtml(value) {
-    return /<\/?[a-z][\s\S]*>/i.test(String(value || ''));
-}
-
-function htmlToPlainTextForOriginalMail(htmlBody) {
-    return String(htmlBody || '')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<br\s*\/?>/gi, '\n')
-        .replace(/<\/p>/gi, '\n\n')
-        .replace(/<\/div>/gi, '\n\n')
-        .replace(/<\/h1>/gi, '\n\n')
-        .replace(/<\/h2>/gi, '\n\n')
-        .replace(/<\/h3>/gi, '\n\n')
-        .replace(/<\/li>/gi, '\n')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&nbsp;/gi, ' ')
-        .replace(/&#160;/gi, ' ')
-        .replace(/&amp;/gi, '&')
-        .replace(/&quot;/gi, '"')
-        .replace(/&#39;/gi, "'")
-        .replace(/&lt;/gi, '<')
-        .replace(/&gt;/gi, '>')
-        .replace(/[ \t]+/g, ' ')
-        .replace(/\n[ \t]+/g, '\n')
-        .replace(/[ \t]+\n/g, '\n')
-        .replace(/\n{3,}/g, '\n\n')
-        .trim();
 }
